@@ -14,6 +14,7 @@ import {
   obterMesAtualPadrao
 } from '../services/storage';
 import { ESTABELECIMENTOS_SUGERIDOS, CATEGORIAS_RENDA_EXTRA, SUGESTOES_RENDA_EXTRA } from '../data/defaultData';
+import { rastrearPrimeiroGasto } from '../config/rastreamento';
 import { Undo2, CheckCircle2, Store, Calendar, ArrowRight, Coins, ShieldCheck } from 'lucide-react';
 
 interface Props {
@@ -190,8 +191,10 @@ export const LancamentoRapido: React.FC<Props> = ({ appState, setAppState, onAce
       observacao: ''
     };
 
+    const eraPrimeiroLancamento = appState.lancamentos.length === 0;
     const { estadoAtualizado, novoId, alertasDisparados } = registrarLancamento(novoGasto, appState);
     setAppState(estadoAtualizado);
+    if (eraPrimeiroLancamento) rastrearPrimeiroGasto();
     setUltimoLancamentoId(novoId);
     setUltimoTipoLancado('despesa');
 

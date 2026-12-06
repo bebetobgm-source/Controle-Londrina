@@ -116,3 +116,8 @@ export function rastrearCheckout(plano: 'mensal' | 'anual'): void {
     content_name: plano === 'anual' ? 'Plano Anual' : 'Plano Mensal',
   });
 }
+
+/** Primeiro gasto lançado pela família (= casal ativado). Dispara uma vez, quando a lista de lançamentos ainda estava vazia. */
+export function rastrearPrimeiroGasto(): void {
+  rastrearCustom('PrimeiroGasto');
+}
