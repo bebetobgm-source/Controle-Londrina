@@ -72,7 +72,7 @@ export function rastrearNavegadorInterno(navegador: string): void {
   }
 }
 
-function rastrearCustom(evento: string, dados?: Record<string, unknown>): void {
+export function rastrearCustom(evento: string, dados?: Record<string, unknown>): void {
   if (!ativo || !window.fbq) return;
   try {
     window.fbq('trackCustom', evento, dados || {});

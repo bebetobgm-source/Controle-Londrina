@@ -31,6 +31,7 @@ import {
 import { SubscriptionData } from './types';
 import { montarUrlCheckoutKiwify } from './config/planos';
 import { LancamentoRapido } from './components/LancamentoRapido';
+import { ConversaLancamento } from './components/ConversaLancamento';
 import { PainelDoMes } from './components/PainelDoMes';
 import { ConselheiroView } from './components/ConselheiroView';
 import { SimuladorView } from './components/SimuladorView';
@@ -114,6 +115,13 @@ export default function App() {
   const [erroLogin, setErroLogin] = useState<string | null>(null);
 
   const [familyId, setFamilyId] = useState<string | null>(null);
+  const [modoLancar, setModoLancar] = useState<'conversa' | 'teclado'>(() => {
+    try {
+      return localStorage.getItem('cna_modo_lancar') === 'teclado' ? 'teclado' : 'conversa';
+    } catch {
+      return 'conversa';
+    }
+  });
   const [carregandoFamilia, setCarregandoFamilia] = useState<boolean>(false);
   const [dadosFamiliaCarregados, setDadosFamiliaCarregados] = useState<boolean>(false);
   const [precisaOnboarding, setPrecisaOnboarding] = useState<boolean>(false);
@@ -1079,11 +1087,47 @@ export default function App() {
             />
           )}
           {abaAtiva === 'lancamento' && (
-            <LancamentoRapido
-              appState={appState}
-              setAppState={setAppState}
-              onAcessarPainel={handleIrParaLancamentosPainel}
-            />
+            <>
+              <div id="seletor-modo-lancar" className="mb-3 mt-1 grid grid-cols-2 gap-1 rounded-xl border border-neutral-800 bg-neutral-900 p-1">
+                {([
+                  ['conversa', '💬 Conversa'],
+                  ['teclado', '🔢 Teclado']
+                ] as const).map(([modo, rotulo]) => (
+                  <button
+                    key={modo}
+                    type="button"
+                    onClick={() => {
+                      setModoLancar(modo);
+                      try {
+                        localStorage.setItem('cna_modo_lancar', modo);
+                      } catch {
+                        /* ignora */
+                      }
+                    }}
+                    className={`rounded-lg py-2 text-sm font-bold transition-all ${
+                      modoLancar === modo ? 'bg-emerald-500 text-neutral-950' : 'text-neutral-400'
+                    }`}
+                  >
+                    {rotulo}
+                  </button>
+                ))}
+              </div>
+              {modoLancar === 'conversa' ? (
+                <ConversaLancamento
+                  appState={appState}
+                  setAppState={setAppState}
+                  familyId={familyId}
+                  modoDemonstracao={isVitrineMode}
+                  onAcessarPainel={handleIrParaLancamentosPainel}
+                />
+              ) : (
+                <LancamentoRapido
+                  appState={appState}
+                  setAppState={setAppState}
+                  onAcessarPainel={handleIrParaLancamentosPainel}
+                />
+              )}
+            </>
           )}
 
           {abaAtiva === 'painel' && (

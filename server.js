@@ -382,6 +382,144 @@ app.post('/api/claim', express.json(), async (req, res) => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// Conversa: entende "mercado 47,90 débito" ou um áudio e devolve os itens já organizados.
+// A chave do Gemini fica só na variável de ambiente GEMINI_API_KEY (Hostinger).
+// ---------------------------------------------------------------------------
+const CATEGORIAS_GASTO_IA = [
+  'Mercado', 'Alimentação Fora', 'Combustível', 'Farmácia e Saúde', 'Lazer',
+  'Casa e Manutenção', 'Educação', 'Vestuário', 'Outros'
+];
+const CATEGORIAS_RENDA_IA = [
+  'Música & Eventos', 'Freelance & Serviços', 'Vendas & Desapegos',
+  'Bônus & Gratificação', 'Rendimentos & Dividendos', 'Outras Rendas Extras'
+];
+const usoInterpretarPorUsuario = new Map(); // uid -> { inicio, contagem }
+const LIMITE_INTERPRETAR_POR_HORA = 80;
+let clienteGemini = null;
+
+async function obterGemini() {
+  if (!process.env.GEMINI_API_KEY) return null;
+  if (!clienteGemini) {
+    const { GoogleGenAI } = await import('@google/genai');
+    clienteGemini = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  }
+  return clienteGemini;
+}
+
+const ESQUEMA_INTERPRETACAO = {
+  type: 'object',
+  properties: {
+    transcricao: { type: 'string', description: 'O que a pessoa disse/escreveu, em português, corrigido.' },
+    pergunta_saldo: { type: 'boolean', description: 'true se a pessoa só perguntou quanto ainda pode gastar / como está o mês.' },
+    itens: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          tipo: { type: 'string', enum: ['gasto', 'renda'] },
+          valor: { type: 'number' },
+          categoria: { type: 'string' },
+          subcategoria: { type: 'string' },
+          descricao: { type: 'string', description: 'Curta, 1 a 4 palavras, ex.: "Posto Ipiranga", "X-tudo".' },
+          forma_pagamento: { type: 'string', enum: ['Pix', 'Débito', 'Crédito', 'Dinheiro'] },
+          quem: { type: 'string', enum: ['eu', 'Ele', 'Ela', 'Conjunto'] },
+          data: { type: 'string', description: 'AAAA-MM-DD' }
+        },
+        required: ['tipo', 'valor', 'categoria', 'descricao', 'forma_pagamento', 'quem', 'data']
+      }
+    }
+  },
+  required: ['itens', 'pergunta_saldo', 'transcricao']
+};
+
+app.post('/api/interpretar', express.json({ limit: '6mb' }), async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) return res.status(401).json({ ok: false, erro: 'nao_autenticado' });
+    const { adminAuth } = obterFirebaseAdmin();
+    const decoded = await adminAuth.verifyIdToken(token);
+
+    const agora = Date.now();
+    const uso = usoInterpretarPorUsuario.get(decoded.uid);
+    if (!uso || agora - uso.inicio > 3600000) {
+      usoInterpretarPorUsuario.set(decoded.uid, { inicio: agora, contagem: 1 });
+    } else if (uso.contagem >= LIMITE_INTERPRETAR_POR_HORA) {
+      return res.status(429).json({ ok: false, erro: 'limite' });
+    } else {
+      uso.contagem++;
+    }
+
+    const ai = await obterGemini();
+    if (!ai) return res.status(503).json({ ok: false, erro: 'sem_chave' });
+
+    const body = req.body || {};
+    const texto = typeof body.texto === 'string' ? body.texto.slice(0, 500) : '';
+    const audio = body.audio && typeof body.audio.data === 'string' ? body.audio : null;
+    if (!texto && !audio) return res.status(400).json({ ok: false, erro: 'vazio' });
+    if (audio && audio.data.length > 5_500_000) return res.status(413).json({ ok: false, erro: 'audio_grande' });
+
+    const hoje = /^\d{4}-\d{2}-\d{2}$/.test(body.hoje || '') ? body.hoje : new Date().toISOString().slice(0, 10);
+    const nomeEle = String(body.nomeEle || 'Ele').slice(0, 40);
+    const nomeEla = String(body.nomeEla || 'Ela').slice(0, 40);
+    const subcats = body.subcategorias && typeof body.subcategorias === 'object' ? body.subcategorias : {};
+    const listaSub = CATEGORIAS_GASTO_IA.map(c => {
+      const s = Array.isArray(subcats[c]) ? subcats[c].slice(0, 15).map(x => String(x).slice(0, 40)) : [];
+      return `- ${c}${s.length ? `: ${s.join(', ')}` : ''}`;
+    }).join('\n');
+
+    const instrucao = `Você registra gastos e rendas de um casal brasileiro num app de orçamento.
+Hoje é ${hoje}. O casal: "${nomeEle}" (quem = "Ele") e "${nomeEla}" (quem = "Ela").
+Interprete a mensagem (texto ou áudio) e devolva os itens.
+Regras:
+- Um item por valor citado ("x-tudo 38 e coca 8" = 2 itens). Valores em reais.
+- Se a pessoa não disse quem gastou, use quem="eu". "Nós", "a gente", "juntos" = "Conjunto".
+- tipo "renda" só quando entrou dinheiro (recebi, ganhei, vendi). Senão "gasto".
+- Categorias de gasto (use exatamente um destes nomes) e subcategorias:
+${listaSub}
+- Categorias de renda: ${CATEGORIAS_RENDA_IA.join(', ')}.
+- Transporte por app (Uber, 99), ônibus e pedágio: categoria "Combustível".
+- forma_pagamento: Pix, Débito, Crédito ou Dinheiro. Se não disse, "Débito" para gasto e "Pix" para renda. "Cartão" sem dizer qual = "Crédito".
+- data: AAAA-MM-DD. "ontem" = um dia antes de hoje. Se não disse, hoje.
+- Se for só uma pergunta sobre quanto ainda podem gastar, itens = [] e pergunta_saldo = true.
+- Se não houver valor nenhum, itens = [].
+- Nunca invente valores.`;
+
+    const partes = [];
+    if (audio) partes.push({ inlineData: { mimeType: String(audio.mimeType || 'audio/webm').split(';')[0], data: audio.data } });
+    partes.push({ text: texto ? `Mensagem: ${texto}` : 'A mensagem está no áudio acima.' });
+
+    const modelo = process.env.GEMINI_MODEL || 'gemini-flash-latest';
+    const resposta = await ai.models.generateContent({
+      model: modelo,
+      contents: [{ role: 'user', parts: partes }],
+      config: {
+        systemInstruction: instrucao,
+        responseMimeType: 'application/json',
+        responseJsonSchema: ESQUEMA_INTERPRETACAO,
+        temperature: 0.1
+      }
+    });
+    let dados = {};
+    try {
+      dados = JSON.parse(resposta.text || '{}');
+    } catch {
+      dados = {};
+    }
+    return res.status(200).json({
+      ok: true,
+      transcricao: typeof dados.transcricao === 'string' ? dados.transcricao.slice(0, 500) : '',
+      pergunta_saldo: !!dados.pergunta_saldo,
+      itens: Array.isArray(dados.itens) ? dados.itens.slice(0, 10) : []
+    });
+  } catch (err) {
+    console.error('Erro em POST /api/interpretar:', err?.message || err);
+    const status = String(err?.code || err?.errorInfo?.code || '').startsWith('auth/') ? 401 : 500;
+    return res.status(status).json({ ok: false, erro: 'falha' });
+  }
+});
+
 // Proxy do login do Google (Firebase Auth) pelo próprio domínio.
 // Assim a tela do Google mostra "Prosseguir para casalnoazul.com.br" em vez do domínio firebaseapp.com.
 // Requer no Google Cloud o redirect URI https://casalnoazul.com.br/__/auth/handler (já cadastrado).
