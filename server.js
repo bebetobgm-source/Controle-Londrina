@@ -402,7 +402,10 @@ async function obterGemini() {
   if (!process.env.GEMINI_API_KEY) return null;
   if (!clienteGemini) {
     const { GoogleGenAI } = await import('@google/genai');
-    clienteGemini = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+    clienteGemini = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      httpOptions: { timeout: 12000, retryOptions: { attempts: 1 } }
+    });
   }
   return clienteGemini;
 }
@@ -417,19 +420,22 @@ const MODELOS_GEMINI = () => [
 // Tenta o modelo principal e, se estiver sobrecarregado ou indisponível, cai para os próximos.
 async function gerarComFallback(ai, params) {
   let ultimoErro = null;
+  const limite = Date.now() + 25000;
   for (const model of MODELOS_GEMINI()) {
     for (let tentativa = 0; tentativa < 2; tentativa++) {
+      if (Date.now() > limite) throw ultimoErro || new Error('timeout');
       try {
         const r = await ai.models.generateContent({ ...params, model });
         return { r, model };
       } catch (err) {
         ultimoErro = err;
         const msg = String(err?.message || err);
-        const temporario = /\b(503|429|500|UNAVAILABLE|RESOURCE_EXHAUSTED|overloaded|high demand)\b/i.test(msg);
+        const temporario = /\b(503|429|500|UNAVAILABLE|RESOURCE_EXHAUSTED|overloaded|high demand|timeout|timed out|aborted)\b/i.test(msg);
         const modeloInvalido = /\b(404|NOT_FOUND)\b/.test(msg);
         if (modeloInvalido) break;
         if (!temporario) throw err;
         if (tentativa === 0) await new Promise(r => setTimeout(r, 600));
+        else break;
       }
     }
   }
