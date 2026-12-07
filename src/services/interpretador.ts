@@ -14,6 +14,7 @@ export interface ItemInterpretado {
   forma_pagamento: FormaPagamento;
   quem: Quem | 'eu';
   data: string; // AAAA-MM-DD
+  observacao?: string;
 }
 
 export interface ResultadoInterpretacao {
@@ -270,7 +271,8 @@ export function sanitizarItens(itens: unknown, categorias: CategoriaItem[], hoje
       descricao: descricao || categoria,
       forma_pagamento: forma,
       quem,
-      data
+      data,
+      observacao: typeof it.observacao === 'string' ? it.observacao.replace(/\s+/g, ' ').trim().slice(0, 200) : undefined
     });
   }
   return out;

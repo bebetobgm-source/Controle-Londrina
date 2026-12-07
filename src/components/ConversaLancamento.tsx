@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Mic, Send, Undo2, Square, Loader2 } from 'lucide-react';
+import { Mic, Send, Undo2, Square, Loader2, Plus } from 'lucide-react';
 import { Quem } from '../types';
 import {
   AppState,
@@ -37,6 +37,7 @@ interface Mensagem {
   desfeito?: boolean;
   sugestoes?: string[];
   perguntaQuemSou?: boolean;
+  imagem?: string;
 }
 
 const EXEMPLOS = ['mercado 85,90', 'gasolina 150 no pix', 'almoço 42 ontem', 'quanto posso gastar hoje?'];
@@ -57,6 +58,40 @@ function nomeExibicao(quem: Quem, config: AppState['config']): string {
 
 function novoId(): string {
   return `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+// Reduz a foto para enviar rápido (lado maior até 1600 px) e gera uma miniatura para a conversa.
+function prepararFoto(arquivo: File): Promise<{ base64: string; miniatura: string }> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(arquivo);
+    const img = new Image();
+    img.onload = () => {
+      const desenhar = (maximo: number, qualidade: number) => {
+        const escala = Math.min(1, maximo / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * escala);
+        c.height = Math.round(img.height * escala);
+        const ctx = c.getContext('2d');
+        if (!ctx) throw new Error('canvas');
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        return c.toDataURL('image/jpeg', qualidade);
+      };
+      try {
+        const grande = desenhar(1600, 0.82);
+        const mini = desenhar(220, 0.6);
+        URL.revokeObjectURL(url);
+        resolve({ base64: grande.split(',')[1] || '', miniatura: mini });
+      } catch (e) {
+        URL.revokeObjectURL(url);
+        reject(e);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('imagem'));
+    };
+    img.src = url;
+  });
 }
 
 function blobParaBase64(blob: Blob): Promise<string> {
@@ -91,7 +126,7 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
       id: novoId(),
       autor: 'app',
       hora: horaAgora(),
-      texto: `Oi${primeiroNome ? `, ${primeiroNome}` : ''}! Me conta o gasto do jeito que você falaria, que eu anoto pra vocês dois.\n\nPode digitar ou tocar no 🎤 e falar.`,
+      texto: `Oi${primeiroNome ? `, ${primeiroNome}` : ''}! Me conta o gasto do jeito que você falaria, que eu anoto pra vocês dois.\n\nPode digitar, tocar no 🎤 e falar, ou tocar no ＋ e mandar a foto do cupom fiscal.`,
       sugestoes: EXEMPLOS
     };
     if (temDoisNomes && !euSou && !modoDemonstracao) {
@@ -122,6 +157,7 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
   const reconhecimentoRef = useRef<any>(null);
   const gravadorRef = useRef<MediaRecorder | null>(null);
   const pedacosRef = useRef<Blob[]>([]);
+  const fotoRef = useRef<HTMLInputElement>(null);
   const estadoRef = useRef(appState);
   estadoRef.current = appState;
 
@@ -186,7 +222,7 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
             categoria: it.categoria,
             quem,
             forma_recebimento: it.forma_pagamento,
-            observacao: 'via conversa'
+            observacao: it.observacao ? `via conversa · ${it.observacao}` : 'via conversa'
           },
           estado
         );
@@ -204,7 +240,7 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
             forma_pagamento: it.forma_pagamento,
             quem,
             essencial: 'S',
-            observacao: 'via conversa'
+            observacao: it.observacao ? `via foto · ${it.observacao}` : 'via conversa'
           },
           estado
         );
@@ -251,7 +287,11 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
       sugestoes: ['mercado 47,90', 'gasolina 150 no pix', 'farmácia 32 crédito']
     });
 
-  const perguntarAoServidor = async (corpo: { texto?: string; audio?: { mimeType: string; data: string } }): Promise<ResultadoInterpretacao | 'sem_servico' | 'ocupado'> => {
+  const perguntarAoServidor = async (corpo: {
+    texto?: string;
+    audio?: { mimeType: string; data: string };
+    imagem?: { mimeType: string; data: string };
+  }): Promise<ResultadoInterpretacao | 'sem_servico' | 'ocupado'> => {
     const usuario = auth.currentUser;
     if (!usuario || modoDemonstracao) return 'sem_servico';
     const subcategorias: Record<string, string[]> = {};
@@ -348,6 +388,39 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
     tratarResultado(res);
   };
 
+  const enviarFoto = async (arquivo: File | undefined) => {
+    if (!arquivo || processando) return;
+    if (fotoRef.current) fotoRef.current.value = '';
+    let foto: { base64: string; miniatura: string };
+    try {
+      foto = await prepararFoto(arquivo);
+    } catch {
+      adicionar({ autor: 'app', texto: 'Não consegui abrir essa imagem. Tente tirar a foto de novo.' });
+      return;
+    }
+    adicionar({ autor: 'eu', texto: '📷 Cupom fiscal', imagem: foto.miniatura });
+    if (modoDemonstracao || !auth.currentUser) {
+      adicionar({ autor: 'app', texto: 'A leitura do cupom fica disponível depois que vocês criam a conta (7 dias grátis).' });
+      return;
+    }
+    setProcessando(true);
+    const res = await perguntarAoServidor({ imagem: { mimeType: 'image/jpeg', data: foto.base64 } });
+    setProcessando(false);
+    rastrearCustom('EnviouFotoCupom');
+    if (res === 'ocupado') {
+      adicionar({ autor: 'app', texto: 'Estou com muita demanda agora 😅 Manda a foto de novo em alguns segundos.' });
+      return;
+    }
+    if (res === 'sem_servico' || res.itens.length === 0) {
+      adicionar({
+        autor: 'app',
+        texto: 'Não consegui ler esse comprovante. Tente uma foto mais de perto, com o valor total aparecendo, ou digite: "mercado 75,80 pix".'
+      });
+      return;
+    }
+    registrarItens(res.itens);
+  };
+
   const iniciarGravacaoAudio = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -433,6 +506,9 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
                   : 'rounded-bl-md border border-neutral-800 bg-neutral-900 text-neutral-100'
               } ${m.desfeito ? 'opacity-50' : ''}`}
             >
+              {m.imagem && (
+                <img src={m.imagem} alt="Foto do cupom" className="mb-1.5 max-h-44 rounded-lg object-cover" />
+              )}
               <p className={`whitespace-pre-line text-[15px] leading-snug ${m.desfeito ? 'line-through' : ''}`}>{m.texto}</p>
 
               {m.sugestoes && (
@@ -506,6 +582,22 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
             enviarTexto(texto);
           }}
         >
+          <input
+            ref={fotoRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={e => enviarFoto(e.target.files?.[0])}
+          />
+          <button
+            type="button"
+            aria-label="Mandar foto do cupom"
+            onClick={() => fotoRef.current?.click()}
+            disabled={processando}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-neutral-700 bg-neutral-900 text-emerald-300 active:scale-95 disabled:opacity-40"
+          >
+            <Plus className="h-5 w-5" />
+          </button>
           <input
             id="input-conversa"
             value={texto}

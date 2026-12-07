@@ -457,7 +457,8 @@ const ESQUEMA_INTERPRETACAO = {
           valor: { type: 'number' },
           categoria: { type: 'string' },
           subcategoria: { type: 'string' },
-          descricao: { type: 'string', description: 'Curta, 1 a 4 palavras, ex.: "Posto Ipiranga", "X-tudo".' },
+          descricao: { type: 'string', description: 'Curta, 1 a 4 palavras, ex.: "Posto Ipiranga", "X-tudo", "Boticário".' },
+          observacao: { type: 'string', description: 'Só para cupom fiscal: itens resumidos, ex.: "Desodorante 39,90; Shampoo 44,90; desconto 9,00".' },
           forma_pagamento: { type: 'string', enum: ['Pix', 'Débito', 'Crédito', 'Dinheiro'] },
           quem: { type: 'string', enum: ['eu', 'Ele', 'Ela', 'Conjunto'] },
           data: { type: 'string', description: 'AAAA-MM-DD' }
@@ -517,7 +518,9 @@ app.post('/api/interpretar', express.json({ limit: '6mb' }), async (req, res) =>
     const body = req.body || {};
     const texto = typeof body.texto === 'string' ? body.texto.slice(0, 500) : '';
     const audio = body.audio && typeof body.audio.data === 'string' ? body.audio : null;
-    if (!texto && !audio) return res.status(400).json({ ok: false, erro: 'vazio' });
+    const imagem = body.imagem && typeof body.imagem.data === 'string' ? body.imagem : null;
+    if (!texto && !audio && !imagem) return res.status(400).json({ ok: false, erro: 'vazio' });
+    if (imagem && imagem.data.length > 5_500_000) return res.status(413).json({ ok: false, erro: 'imagem_grande' });
     if (audio && audio.data.length > 5_500_000) return res.status(413).json({ ok: false, erro: 'audio_grande' });
 
     const hoje = /^\d{4}-\d{2}-\d{2}$/.test(body.hoje || '') ? body.hoje : new Date().toISOString().slice(0, 10);
@@ -544,11 +547,23 @@ ${listaSub}
 - data: AAAA-MM-DD. "ontem" = um dia antes de hoje. Se não disse, hoje.
 - Se for só uma pergunta sobre quanto ainda podem gastar, itens = [] e pergunta_saldo = true.
 - Se não houver valor nenhum, itens = [].
-- Nunca invente valores.`;
+- Nunca invente valores.
+Se vier a FOTO de um cupom fiscal, nota ou comprovante:
+- Gere UM item só, com o VALOR TOTAL pago (já com descontos). Não some itens você mesmo se o total estiver impresso.
+- descricao = nome curto da loja (ex.: "Boticário", "Atacadão", "Posto Shell").
+- data = data da compra impressa no cupom (AAAA-MM-DD).
+- forma_pagamento pela linha de pagamento (PIX = Pix, cartão de débito = Débito, crédito = Crédito, dinheiro = Dinheiro).
+- categoria pelo tipo de loja e itens (perfumaria, cosméticos e higiene = "Farmácia e Saúde"; supermercado = "Mercado").
+- observacao = itens principais com valores, resumidos, até 200 caracteres.
+- Ignore CPF, nomes de clientes, chave de acesso e tributos.
+- Se a foto não for um comprovante ou estiver ilegível, itens = [].`;
 
     const partes = [];
     if (audio) partes.push({ inlineData: { mimeType: String(audio.mimeType || 'audio/webm').split(';')[0], data: audio.data } });
-    partes.push({ text: texto ? `Mensagem: ${texto}` : 'A mensagem está no áudio acima.' });
+    if (imagem) partes.push({ inlineData: { mimeType: String(imagem.mimeType || 'image/jpeg').split(';')[0], data: imagem.data } });
+    partes.push({
+      text: texto ? `Mensagem: ${texto}` : imagem ? 'Leia o comprovante da foto acima.' : 'A mensagem está no áudio acima.'
+    });
 
     const { r: resposta } = await gerarComFallback(ai, {
       contents: [{ role: 'user', parts: partes }],
