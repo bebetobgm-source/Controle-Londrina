@@ -46,6 +46,10 @@ function horaAgora(): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+function normalizarRotulo(t: string): string {
+  return t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+}
+
 function novoId(): string {
   return `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 }
@@ -202,7 +206,8 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
         registrados.push({ tipo: 'gasto', id: r.novoId });
         if (r.alertasDisparados.length > 0) alerta = r.alertasDisparados[0].mensagem;
         const quando = it.data === isoLocal(new Date()) ? '' : `, ${it.data.slice(8, 10)}/${it.data.slice(5, 7)}`;
-        linhas.push(`✅ ${it.categoria} · ${it.descricao || it.subcategoria} — ${formatarMoeda(it.valor)} (${it.forma_pagamento}, ${nomeQuem}${quando})`);
+        const rotulo = it.descricao && normalizarRotulo(it.descricao) !== normalizarRotulo(it.categoria) ? it.descricao : it.subcategoria;
+        linhas.push(`✅ ${it.categoria} · ${rotulo} — ${formatarMoeda(it.valor)} (${it.forma_pagamento}, ${nomeQuem}${quando})`);
       }
     }
 
