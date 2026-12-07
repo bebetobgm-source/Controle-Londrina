@@ -412,8 +412,9 @@ async function obterGemini() {
 
 
 const MODELOS_GEMINI = () => [
-  process.env.GEMINI_MODEL || 'gemini-flash-latest',
-  'gemini-flash-lite-latest',
+  process.env.GEMINI_MODEL || 'gemini-flash-lite-latest',
+  'gemini-flash-latest',
+  'gemini-2.5-flash-lite',
   'gemini-2.5-flash'
 ].filter((m, i, a) => a.indexOf(m) === i);
 
@@ -430,7 +431,7 @@ async function gerarComFallback(ai, params) {
       } catch (err) {
         ultimoErro = err;
         const msg = String(err?.message || err);
-        const temporario = /\b(503|429|500|UNAVAILABLE|RESOURCE_EXHAUSTED|overloaded|high demand|timeout|timed out|aborted)\b/i.test(msg);
+        const temporario = /\b(503|504|429|500|UNAVAILABLE|DEADLINE_EXCEEDED|RESOURCE_EXHAUSTED|overloaded|high demand|timeout|timed out|aborted)\b/i.test(msg);
         const modeloInvalido = /\b(404|NOT_FOUND)\b/.test(msg);
         if (modeloInvalido) break;
         if (!temporario) throw err;
@@ -475,7 +476,7 @@ app.get('/api/interpretar/status', async (req, res) => {
   if (Date.now() - diagnosticoGemini.em < 300000 && diagnosticoGemini.resultado) {
     return res.json(diagnosticoGemini.resultado);
   }
-  const modelo = process.env.GEMINI_MODEL || 'gemini-flash-latest';
+  const modelo = MODELOS_GEMINI()[0];
   const resultado = { chave_configurada: !!process.env.GEMINI_API_KEY, modelo, teste: 'nao_executado' };
   try {
     const ai = await obterGemini();
@@ -574,7 +575,7 @@ ${listaSub}
     const msg = String(err?.message || err);
     console.error('Erro em POST /api/interpretar:', msg.slice(0, 300));
     const status = String(err?.code || err?.errorInfo?.code || '').startsWith('auth/') ? 401 : 500;
-    const ocupado = /\b(503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand)\b/i.test(msg);
+    const ocupado = /\b(503|504|429|UNAVAILABLE|DEADLINE_EXCEEDED|RESOURCE_EXHAUSTED|high demand|timeout)\b/i.test(msg);
     return res.status(status).json({ ok: false, erro: ocupado ? 'ocupado' : 'falha' });
   }
 });
