@@ -50,6 +50,11 @@ function normalizarRotulo(t: string): string {
   return t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
 }
 
+function nomeExibicao(quem: Quem, config: AppState['config']): string {
+  const r = obterRotuloQuem(quem, config);
+  return r === 'Ele' || r === 'Ela' ? '' : r;
+}
+
 function novoId(): string {
   return `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 }
@@ -66,8 +71,8 @@ function blobParaBase64(blob: Blob): Promise<string> {
 export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, familyId, modoDemonstracao, onAcessarPainel }) => {
   const chaveConversa = `cna_conversa_${familyId || 'demo'}`;
   const chaveEuSou = `cna_eu_sou_${familyId || 'demo'}`;
-  const nomeEle = appState.config.nome_parceiro_1?.trim() || '';
-  const nomeEla = appState.config.nome_parceiro_2?.trim() || '';
+  const nomeEle = (appState.config.nome_parceiro_1?.trim() || '').replace(/^Ele$/i, '');
+  const nomeEla = (appState.config.nome_parceiro_2?.trim() || '').replace(/^Ela$/i, '');
   const temDoisNomes = !!nomeEle && !!nomeEla;
 
   const [euSou, setEuSou] = useState<Quem | null>(() => {
@@ -147,7 +152,8 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
       /* ignora */
     }
     setMensagens(prev => prev.map(m => (m.perguntaQuemSou ? { ...m, perguntaQuemSou: false } : m)));
-    adicionar({ autor: 'app', texto: `Combinado, ${obterRotuloQuem(q, appState.config).split(' ')[0]}! Pode mandar o primeiro gasto.` });
+    const nome = nomeExibicao(q, appState.config).split(' ')[0];
+    adicionar({ autor: 'app', texto: `Combinado${nome ? `, ${nome}` : ''}! Pode mandar o primeiro gasto.` });
   };
 
   const resumoDoDia = (estado: AppState): string => {
@@ -170,7 +176,7 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
 
     for (const it of itens) {
       const quem: Quem = it.quem === 'eu' ? quemPadrao : it.quem;
-      const nomeQuem = obterRotuloQuem(quem, estado.config);
+      const nomeQuem = nomeExibicao(quem, estado.config);
       if (it.tipo === 'renda') {
         const r = registrarRendaExtra(
           {
@@ -186,7 +192,7 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
         );
         estado = r.estadoAtualizado;
         registrados.push({ tipo: 'renda', id: r.novoId });
-        linhas.push(`💰 Entrada · ${it.descricao} — ${formatarMoeda(it.valor)} (${it.forma_pagamento}, ${nomeQuem})`);
+        linhas.push(`💰 Entrada · ${it.descricao} — ${formatarMoeda(it.valor)} (${it.forma_pagamento}${nomeQuem ? `, ${nomeQuem}` : ''})`);
       } else {
         const r = registrarLancamento(
           {
@@ -207,7 +213,7 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
         if (r.alertasDisparados.length > 0) alerta = r.alertasDisparados[0].mensagem;
         const quando = it.data === isoLocal(new Date()) ? '' : `, ${it.data.slice(8, 10)}/${it.data.slice(5, 7)}`;
         const rotulo = it.descricao && normalizarRotulo(it.descricao) !== normalizarRotulo(it.categoria) ? it.descricao : it.subcategoria;
-        linhas.push(`✅ ${it.categoria} · ${rotulo} — ${formatarMoeda(it.valor)} (${it.forma_pagamento}, ${nomeQuem}${quando})`);
+        linhas.push(`✅ ${it.categoria} · ${rotulo} — ${formatarMoeda(it.valor)} (${it.forma_pagamento}${nomeQuem ? `, ${nomeQuem}` : ''}${quando})`);
       }
     }
 
