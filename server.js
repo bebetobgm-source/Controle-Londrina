@@ -433,6 +433,29 @@ const ESQUEMA_INTERPRETACAO = {
   required: ['itens', 'pergunta_saldo', 'transcricao']
 };
 
+// Diagnóstico simples (sem dados de usuário): a chave existe e o Gemini responde?
+// Resultado guardado por 5 minutos para não gerar custo.
+let diagnosticoGemini = { em: 0, resultado: null };
+app.get('/api/interpretar/status', async (req, res) => {
+  if (Date.now() - diagnosticoGemini.em < 300000 && diagnosticoGemini.resultado) {
+    return res.json(diagnosticoGemini.resultado);
+  }
+  const modelo = process.env.GEMINI_MODEL || 'gemini-flash-latest';
+  const resultado = { chave_configurada: !!process.env.GEMINI_API_KEY, modelo, teste: 'nao_executado' };
+  try {
+    const ai = await obterGemini();
+    if (ai) {
+      const r = await ai.models.generateContent({ model: modelo, contents: 'Responda só: ok' });
+      resultado.teste = (r.text || '').trim().slice(0, 20) || 'vazio';
+    }
+  } catch (err) {
+    resultado.teste = 'erro';
+    resultado.detalhe = String(err?.message || err).replace(/key=[^&\s]+/gi, 'key=***').slice(0, 300);
+  }
+  diagnosticoGemini = { em: Date.now(), resultado };
+  return res.json(resultado);
+});
+
 app.post('/api/interpretar', express.json({ limit: '6mb' }), async (req, res) => {
   try {
     const authHeader = req.headers.authorization || '';
