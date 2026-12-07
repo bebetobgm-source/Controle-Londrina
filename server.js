@@ -407,6 +407,35 @@ async function obterGemini() {
   return clienteGemini;
 }
 
+
+const MODELOS_GEMINI = () => [
+  process.env.GEMINI_MODEL || 'gemini-flash-latest',
+  'gemini-flash-lite-latest',
+  'gemini-2.5-flash'
+].filter((m, i, a) => a.indexOf(m) === i);
+
+// Tenta o modelo principal e, se estiver sobrecarregado ou indisponível, cai para os próximos.
+async function gerarComFallback(ai, params) {
+  let ultimoErro = null;
+  for (const model of MODELOS_GEMINI()) {
+    for (let tentativa = 0; tentativa < 2; tentativa++) {
+      try {
+        const r = await ai.models.generateContent({ ...params, model });
+        return { r, model };
+      } catch (err) {
+        ultimoErro = err;
+        const msg = String(err?.message || err);
+        const temporario = /\b(503|429|500|UNAVAILABLE|RESOURCE_EXHAUSTED|overloaded|high demand)\b/i.test(msg);
+        const modeloInvalido = /\b(404|NOT_FOUND)\b/.test(msg);
+        if (modeloInvalido) break;
+        if (!temporario) throw err;
+        if (tentativa === 0) await new Promise(r => setTimeout(r, 600));
+      }
+    }
+  }
+  throw ultimoErro;
+}
+
 const ESQUEMA_INTERPRETACAO = {
   type: 'object',
   properties: {
@@ -445,8 +474,9 @@ app.get('/api/interpretar/status', async (req, res) => {
   try {
     const ai = await obterGemini();
     if (ai) {
-      const r = await ai.models.generateContent({ model: modelo, contents: 'Responda só: ok' });
+      const { r, model } = await gerarComFallback(ai, { contents: 'Responda só: ok' });
       resultado.teste = (r.text || '').trim().slice(0, 20) || 'vazio';
+      resultado.modelo_usado = model;
     }
   } catch (err) {
     resultado.teste = 'erro';
@@ -513,9 +543,7 @@ ${listaSub}
     if (audio) partes.push({ inlineData: { mimeType: String(audio.mimeType || 'audio/webm').split(';')[0], data: audio.data } });
     partes.push({ text: texto ? `Mensagem: ${texto}` : 'A mensagem está no áudio acima.' });
 
-    const modelo = process.env.GEMINI_MODEL || 'gemini-flash-latest';
-    const resposta = await ai.models.generateContent({
-      model: modelo,
+    const { r: resposta } = await gerarComFallback(ai, {
       contents: [{ role: 'user', parts: partes }],
       config: {
         systemInstruction: instrucao,
@@ -537,9 +565,11 @@ ${listaSub}
       itens: Array.isArray(dados.itens) ? dados.itens.slice(0, 10) : []
     });
   } catch (err) {
-    console.error('Erro em POST /api/interpretar:', err?.message || err);
+    const msg = String(err?.message || err);
+    console.error('Erro em POST /api/interpretar:', msg.slice(0, 300));
     const status = String(err?.code || err?.errorInfo?.code || '').startsWith('auth/') ? 401 : 500;
-    return res.status(status).json({ ok: false, erro: 'falha' });
+    const ocupado = /\b(503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand)\b/i.test(msg);
+    return res.status(status).json({ ok: false, erro: ocupado ? 'ocupado' : 'falha' });
   }
 });
 

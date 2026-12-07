@@ -251,7 +251,7 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
       sugestoes: ['mercado 47,90', 'gasolina 150 no pix', 'farmácia 32 crédito']
     });
 
-  const perguntarAoServidor = async (corpo: { texto?: string; audio?: { mimeType: string; data: string } }): Promise<ResultadoInterpretacao | 'sem_servico'> => {
+  const perguntarAoServidor = async (corpo: { texto?: string; audio?: { mimeType: string; data: string } }): Promise<ResultadoInterpretacao | 'sem_servico' | 'ocupado'> => {
     const usuario = auth.currentUser;
     if (!usuario || modoDemonstracao) return 'sem_servico';
     const subcategorias: Record<string, string[]> = {};
@@ -273,6 +273,7 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
         })
       });
       const dados = await r.json().catch(() => ({}));
+      if (dados.erro === 'ocupado' || dados.erro === 'limite') return 'ocupado';
       if (!r.ok || !dados.ok) return 'sem_servico';
       return {
         itens: sanitizarItens(dados.itens, estadoRef.current.categorias),
@@ -310,6 +311,10 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
     setProcessando(true);
     const res = await perguntarAoServidor({ texto: msg });
     setProcessando(false);
+    if (res === 'ocupado') {
+      adicionar({ autor: 'app', texto: 'Estou com muita demanda agora 😅 Tenta mandar de novo em alguns segundos.' });
+      return;
+    }
     if (res === 'sem_servico') {
       naoEntendi();
       return;
@@ -324,7 +329,7 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
     const data = await blobParaBase64(blob);
     const res = await perguntarAoServidor({ audio: { mimeType: blob.type || 'audio/webm', data } });
     setProcessando(false);
-    if (res === 'sem_servico') {
+    if (res === 'sem_servico' || res === 'ocupado') {
       adicionar({ autor: 'app', texto: 'Não consegui ouvir esse áudio agora. Pode digitar? Ex.: "mercado 47,90".' });
       return;
     }
