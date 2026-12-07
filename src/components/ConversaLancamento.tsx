@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Mic, Send, Undo2, Square, Loader2, Plus } from 'lucide-react';
+import { Mic, Send, Undo2, Square, Loader2, Plus, Camera, Image as ImageIcon } from 'lucide-react';
 import { Quem } from '../types';
 import {
   AppState,
@@ -158,6 +158,8 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
   const gravadorRef = useRef<MediaRecorder | null>(null);
   const pedacosRef = useRef<Blob[]>([]);
   const fotoRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const [menuFoto, setMenuFoto] = useState(false);
   const estadoRef = useRef(appState);
   estadoRef.current = appState;
 
@@ -391,6 +393,7 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
   const enviarFoto = async (arquivo: File | undefined) => {
     if (!arquivo || processando) return;
     if (fotoRef.current) fotoRef.current.value = '';
+    if (cameraRef.current) cameraRef.current.value = '';
     let foto: { base64: string; miniatura: string };
     try {
       foto = await prepararFoto(arquivo);
@@ -575,6 +578,30 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
 
       {/* Barra de digitação fixa acima da navegação */}
       <div className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] left-0 right-0 z-30 border-t border-neutral-800/80 bg-neutral-950/95 px-3 py-2.5 backdrop-blur-md">
+        {menuFoto && (
+          <div className="mx-auto mb-2 flex max-w-md gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setMenuFoto(false);
+                cameraRef.current?.click();
+              }}
+              className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-600/60 bg-emerald-500/15 py-3 text-sm font-bold text-emerald-200 active:scale-95"
+            >
+              <Camera className="h-5 w-5" /> Tirar foto agora
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMenuFoto(false);
+                fotoRef.current?.click();
+              }}
+              className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-neutral-700 bg-neutral-900 py-3 text-sm font-bold text-neutral-200 active:scale-95"
+            >
+              <ImageIcon className="h-5 w-5" /> Escolher da galeria
+            </button>
+          </div>
+        )}
         <form
           className="mx-auto flex max-w-md items-center gap-2"
           onSubmit={e => {
@@ -589,10 +616,18 @@ export const ConversaLancamento: React.FC<Props> = ({ appState, setAppState, fam
             className="hidden"
             onChange={e => enviarFoto(e.target.files?.[0])}
           />
+          <input
+            ref={cameraRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={e => enviarFoto(e.target.files?.[0])}
+          />
           <button
             type="button"
             aria-label="Mandar foto do cupom"
-            onClick={() => fotoRef.current?.click()}
+            onClick={() => setMenuFoto(v => !v)}
             disabled={processando}
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-neutral-700 bg-neutral-900 text-emerald-300 active:scale-95 disabled:opacity-40"
           >
