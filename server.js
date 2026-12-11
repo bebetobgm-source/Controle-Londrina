@@ -595,6 +595,113 @@ Se vier a FOTO de um cupom fiscal, nota ou comprovante:
   }
 });
 
+// ---------------------------------------------------------------------------
+// Painel do Dono (/admin): só leitura, só para os e-mails em ADMIN_EMAILS.
+// Não devolve valores de gastos, apenas contagens e datas.
+// ---------------------------------------------------------------------------
+const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || 'bebeto.bgm@gmail.com')
+  .split(',')
+  .map(e => e.trim().toLowerCase())
+  .filter(Boolean);
+let cacheAdmin = { em: 0, dados: null };
+
+function paraIso(v) {
+  if (!v) return null;
+  if (typeof v === 'string') return v;
+  if (typeof v.toDate === 'function') return v.toDate().toISOString();
+  if (v instanceof Date) return v.toISOString();
+  return null;
+}
+
+app.get('/api/admin/resumo', async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) return res.status(401).json({ ok: false, erro: 'nao_autenticado' });
+    const { adminDb, adminAuth } = obterFirebaseAdmin();
+    const decoded = await adminAuth.verifyIdToken(token);
+    const email = String(decoded.email || '').toLowerCase();
+    if (!decoded.email_verified || !ADMIN_EMAILS.includes(email)) {
+      return res.status(403).json({ ok: false, erro: 'sem_permissao' });
+    }
+
+    if (Date.now() - cacheAdmin.em < 60000 && cacheAdmin.dados && req.query.atualizar !== '1') {
+      return res.json(cacheAdmin.dados);
+    }
+
+    const [famSnap, subSnap] = await Promise.all([
+      adminDb.collection('families').get(),
+      adminDb.collection('subscriptions').get()
+    ]);
+    const subs = {};
+    subSnap.forEach(d => {
+      subs[d.id] = d.data();
+    });
+
+    const casais = await Promise.all(
+      famSnap.docs.map(async doc => {
+        const f = doc.data() || {};
+        const cfg = f.config || {};
+        const s = subs[doc.id] || {};
+        const lancSnap = await doc.ref.collection('lancamentos').select('data', 'observacao', 'quem').get();
+        let ultimo = null;
+        let viaConversa = 0;
+        let viaFoto = 0;
+        const quemLancou = new Set();
+        lancSnap.forEach(l => {
+          const x = l.data() || {};
+          if (x.data && (!ultimo || x.data > ultimo)) ultimo = x.data;
+          const obs = String(x.observacao || '');
+          if (obs.startsWith('via foto')) viaFoto++;
+          else if (obs.startsWith('via conversa')) viaConversa++;
+          if (x.quem) quemLancou.add(x.quem);
+        });
+        const idMs = Number((doc.id.match(/^fam-(\d+)-/) || [])[1]) || null;
+        return {
+          id: doc.id,
+          nome: f.nomeFamilia || [cfg.nome_parceiro_1, cfg.nome_parceiro_2].filter(Boolean).join(' & ') || '(sem nome)',
+          email: s.buyerEmail || '',
+          criadoEm: paraIso(f.criadoEm) || (idMs ? new Date(idMs).toISOString() : null),
+          membros: Array.isArray(f.members) ? f.members.length : 0,
+          onboarding: !!cfg.onboarding_concluido,
+          mesAtivo: f.mesAtivo || null,
+          lancamentos: lancSnap.size,
+          ultimoLancamento: ultimo,
+          viaConversa,
+          viaFoto,
+          quemLancou: [...quemLancou],
+          assinatura: {
+            status: s.status || 'sem_registro',
+            plano: s.plano || null,
+            trialEndsAt: paraIso(s.trialEndsAt),
+            currentPeriodEnd: paraIso(s.currentPeriodEnd)
+          }
+        };
+      })
+    );
+    casais.sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')));
+
+    const agora = Date.now();
+    const seteDias = agora - 7 * 86400000;
+    const resumo = {
+      total: casais.length,
+      novos7dias: casais.filter(c => c.criadoEm && Date.parse(c.criadoEm) >= seteDias).length,
+      emTeste: casais.filter(c => c.assinatura.status === 'trial' && c.assinatura.trialEndsAt && Date.parse(c.assinatura.trialEndsAt) > agora).length,
+      pagantes: casais.filter(c => ['active', 'ativa', 'paid', 'ativo'].includes(String(c.assinatura.status).toLowerCase())).length,
+      testeVencido: casais.filter(c => c.assinatura.status === 'trial' && c.assinatura.trialEndsAt && Date.parse(c.assinatura.trialEndsAt) <= agora).length,
+      ativados: casais.filter(c => c.lancamentos > 0).length,
+      comPar: casais.filter(c => c.membros >= 2).length
+    };
+    const dados = { ok: true, geradoEm: new Date().toISOString(), resumo, casais };
+    cacheAdmin = { em: Date.now(), dados };
+    return res.json(dados);
+  } catch (err) {
+    console.error('Erro em GET /api/admin/resumo:', err?.message || err);
+    const status = String(err?.code || err?.errorInfo?.code || '').startsWith('auth/') ? 401 : 500;
+    return res.status(status).json({ ok: false, erro: 'falha' });
+  }
+});
+
 // Proxy do login do Google (Firebase Auth) pelo próprio domínio.
 // Assim a tela do Google mostra "Prosseguir para casalnoazul.com.br" em vez do domínio firebaseapp.com.
 // Requer no Google Cloud o redirect URI https://casalnoazul.com.br/__/auth/handler (já cadastrado).
